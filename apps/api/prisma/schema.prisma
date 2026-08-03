@@ -1,0 +1,554 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserType {
+  KOREAN_DOMESTIC
+  KOREAN_OUTBOUND
+  FOREIGN_INBOUND
+  FOREIGN_RESIDENT
+}
+
+enum TripStatus {
+  DRAFT
+  UPCOMING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ItineraryType {
+  FLIGHT
+  TRAIN
+  BUS
+  ACCOMMODATION
+  ACTIVITY
+  LUGGAGE
+  INSURANCE
+}
+
+enum IntegrationStatus {
+  PUBLIC_API
+  PARTNERSHIP_REQUIRED
+  CONTRACT_REQUIRED
+  MOCK_ONLY
+  NOT_CONFIRMED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PARTIALLY_CANCELLED
+  CANCELLED
+  COMPLETED
+}
+
+enum PaymentStatus {
+  PREPARED
+  PROCESSING
+  CONFIRMED
+  FAILED
+  CANCELLED
+  PARTIALLY_CANCELLED
+  REFUNDED
+}
+
+enum RefundStatus {
+  REQUESTED
+  PROCESSING
+  COMPLETED
+  REJECTED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id                 String              @id @default(uuid()) @db.Uuid
+  email              String              @unique
+  passwordHash       String
+  displayName        String
+  nationality        String?
+  residenceCountry   String?
+  userType           UserType            @default(FOREIGN_INBOUND)
+  preferredLanguage  String              @default("ko")
+  preferredCurrency  String              @default("KRW")
+  role               UserRole            @default(USER)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  refreshSessions    RefreshSession[]
+  identityProfile    IdentityProfile?
+  smartPassLinks     SmartPassLink[]
+  trips              Trip[]
+  payments           Payment[]
+  orders             Order[]
+  rewards            RewardTransaction[]
+  userCoupons        UserCoupon[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  idempotencyRecords IdempotencyRecord[]
+  insuranceContracts InsuranceContract[]
+  luggageOrders      LuggageOrder[]
+
+  @@map("users")
+}
+
+model RefreshSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("refresh_sessions")
+}
+
+model IdentityProfile {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @unique @db.Uuid
+  passportVerified   Boolean   @default(false)
+  residenceVerified  Boolean   @default(false)
+  domesticVerified   Boolean   @default(false)
+  faceConfirmed      Boolean   @default(false)
+  verificationVendor String?
+  verifiedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("identity_profiles")
+}
+
+model SmartPassLink {
+  id                String            @id @default(uuid()) @db.Uuid
+  userId            String            @db.Uuid
+  providerCode      String
+  externalReference String?
+  integrationStatus IntegrationStatus @default(MOCK_ONLY)
+  linkedAt          DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, providerCode])
+  @@map("smartpass_links")
+}
+
+model Trip {
+  id                 String            @id @default(uuid()) @db.Uuid
+  ownerId            String            @db.Uuid
+  title              String
+  destinationCountry String
+  destinationCity    String
+  purpose            String
+  startDate          DateTime
+  endDate            DateTime
+  status             TripStatus        @default(UPCOMING)
+  participantCount   Int               @default(1)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  owner              User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  participants       TripParticipant[]
+  itineraryItems     ItineraryItem[]
+  orders             Order[]
+  luggageOrders      LuggageOrder[]
+
+  @@index([ownerId, startDate])
+  @@map("trips")
+}
+
+model TripParticipant {
+  id          String   @id @default(uuid()) @db.Uuid
+  tripId      String   @db.Uuid
+  displayName String
+  nationality String?
+  isOwner     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  trip        Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@map("trip_participants")
+}
+
+model ItineraryItem {
+  id                String            @id @default(uuid()) @db.Uuid
+  tripId            String            @db.Uuid
+  type              ItineraryType
+  title             String
+  providerCode      String?
+  externalReference String?
+  startsAt          DateTime
+  endsAt            DateTime?
+  location          Json?
+  details           Json?
+  integrationStatus IntegrationStatus @default(MOCK_ONLY)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  trip              Trip              @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId, startsAt])
+  @@map("itinerary_items")
+}
+
+model Provider {
+  id                String            @id @default(uuid()) @db.Uuid
+  code              String            @unique
+  name              String
+  category          String
+  integrationStatus IntegrationStatus @default(NOT_CONFIRMED)
+  configuration     Json?
+  active            Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  products          Product[]
+  subOrders         SubOrder[]
+  reservations      Reservation[]
+  settlements       Settlement[]
+
+  @@map("providers")
+}
+
+model Product {
+  id         String     @id @default(uuid()) @db.Uuid
+  providerId String     @db.Uuid
+  name       String
+  category   String
+  price      Decimal    @db.Decimal(18, 2)
+  currency   String     @default("KRW")
+  metadata   Json?
+  active     Boolean    @default(true)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  provider   Provider   @relation(fields: [providerId], references: [id])
+  subOrders  SubOrder[]
+
+  @@map("products")
+}
+
+model Order {
+  id          String      @id @default(uuid()) @db.Uuid
+  userId      String      @db.Uuid
+  tripId      String?     @db.Uuid
+  status      OrderStatus @default(PENDING)
+  totalAmount Decimal     @db.Decimal(18, 2)
+  currency    String      @default("KRW")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  user        User        @relation(fields: [userId], references: [id])
+  trip        Trip?       @relation(fields: [tripId], references: [id])
+  subOrders   SubOrder[]
+  payments    Payment[]
+  refunds     Refund[]
+
+  @@index([userId, createdAt])
+  @@map("orders")
+}
+
+model SubOrder {
+  id              String           @id @default(uuid()) @db.Uuid
+  orderId         String           @db.Uuid
+  providerId      String           @db.Uuid
+  productId       String?          @db.Uuid
+  status          OrderStatus      @default(PENDING)
+  amount          Decimal          @db.Decimal(18, 2)
+  metadata        Json?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  provider        Provider         @relation(fields: [providerId], references: [id])
+  product         Product?         @relation(fields: [productId], references: [id])
+  reservations    Reservation[]
+  settlementItems SettlementItem[]
+
+  @@map("sub_orders")
+}
+
+model Payment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  userId             String           @db.Uuid
+  orderId            String?          @db.Uuid
+  providerCode       String           @default("INTERNAL_PAYMENT_LOGIC")
+  providerPaymentKey String?
+  amount             Decimal          @db.Decimal(18, 2)
+  cancelledAmount    Decimal          @default(0) @db.Decimal(18, 2)
+  currency           String           @default("KRW")
+  status             PaymentStatus    @default(PREPARED)
+  metadata           Json?
+  confirmedAt        DateTime?
+  cancelledAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  user               User             @relation(fields: [userId], references: [id])
+  order              Order?           @relation(fields: [orderId], references: [id])
+  attempts           PaymentAttempt[]
+  refunds            Refund[]
+
+  @@index([userId, createdAt])
+  @@map("payments")
+}
+
+model PaymentAttempt {
+  id        String   @id @default(uuid()) @db.Uuid
+  paymentId String   @db.Uuid
+  action    String
+  status    String
+  request   Json?
+  response  Json?
+  createdAt DateTime @default(now())
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@map("payment_attempts")
+}
+
+model Refund {
+  id        String       @id @default(uuid()) @db.Uuid
+  orderId   String       @db.Uuid
+  paymentId String       @db.Uuid
+  amount    Decimal      @db.Decimal(18, 2)
+  reason    String
+  status    RefundStatus @default(REQUESTED)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  order     Order        @relation(fields: [orderId], references: [id])
+  payment   Payment      @relation(fields: [paymentId], references: [id])
+
+  @@map("refunds")
+}
+
+model Reservation {
+  id                String            @id @default(uuid()) @db.Uuid
+  subOrderId        String            @db.Uuid
+  providerId        String            @db.Uuid
+  externalReference String?
+  status            String
+  details           Json?
+  integrationStatus IntegrationStatus @default(MOCK_ONLY)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  subOrder          SubOrder          @relation(fields: [subOrderId], references: [id])
+  provider          Provider          @relation(fields: [providerId], references: [id])
+
+  @@map("reservations")
+}
+
+model Settlement {
+  id          String           @id @default(uuid()) @db.Uuid
+  providerId  String           @db.Uuid
+  periodStart DateTime
+  periodEnd   DateTime
+  grossAmount Decimal          @db.Decimal(18, 2)
+  feeAmount   Decimal          @db.Decimal(18, 2)
+  netAmount   Decimal          @db.Decimal(18, 2)
+  status      String
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  provider    Provider         @relation(fields: [providerId], references: [id])
+  items       SettlementItem[]
+
+  @@map("settlements")
+}
+
+model SettlementItem {
+  id           String     @id @default(uuid()) @db.Uuid
+  settlementId String     @db.Uuid
+  subOrderId   String     @db.Uuid
+  amount       Decimal    @db.Decimal(18, 2)
+  fee          Decimal    @db.Decimal(18, 2)
+  settlement   Settlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  subOrder     SubOrder   @relation(fields: [subOrderId], references: [id])
+
+  @@map("settlement_items")
+}
+
+model InsuranceContract {
+  id                String            @id @default(uuid()) @db.Uuid
+  userId            String            @db.Uuid
+  providerCode      String
+  policyNumber      String?
+  status            String
+  startsAt          DateTime
+  endsAt            DateTime
+  details           Json?
+  integrationStatus IntegrationStatus @default(CONTRACT_REQUIRED)
+  createdAt         DateTime          @default(now())
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("insurance_contracts")
+}
+
+model LuggageOrder {
+  id                String                 @id @default(uuid()) @db.Uuid
+  userId            String                 @db.Uuid
+  tripId            String?                @db.Uuid
+  providerCode      String
+  status            String
+  pickup            Json
+  dropoff           Json
+  integrationStatus IntegrationStatus      @default(MOCK_ONLY)
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trip              Trip?                  @relation(fields: [tripId], references: [id])
+  trackingEvents    LuggageTrackingEvent[]
+
+  @@index([userId, createdAt])
+  @@map("luggage_orders")
+}
+
+model LuggageTrackingEvent {
+  id             String       @id @default(uuid()) @db.Uuid
+  luggageOrderId String       @db.Uuid
+  status         String
+  message        String
+  occurredAt     DateTime
+  location       Json?
+  order          LuggageOrder @relation(fields: [luggageOrderId], references: [id], onDelete: Cascade)
+
+  @@map("luggage_tracking_events")
+}
+
+model Reward {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  type      String
+  points    Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@map("rewards")
+}
+
+model RewardTransaction {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  rewardCode  String?
+  points      Int
+  description String
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+  @@map("reward_transactions")
+}
+
+model Coupon {
+  id          String       @id @default(uuid()) @db.Uuid
+  code        String       @unique
+  name        String
+  description String?
+  validFrom   DateTime
+  validUntil  DateTime
+  active      Boolean      @default(true)
+  userCoupons UserCoupon[]
+
+  @@map("coupons")
+}
+
+model UserCoupon {
+  id       String    @id @default(uuid()) @db.Uuid
+  userId   String    @db.Uuid
+  couponId String    @db.Uuid
+  issuedAt DateTime  @default(now())
+  usedAt   DateTime?
+  user     User      @relation(fields: [userId], references: [id])
+  coupon   Coupon    @relation(fields: [couponId], references: [id])
+
+  @@unique([userId, couponId])
+  @@map("user_coupons")
+}
+
+model Notification {
+  id        String            @id @default(uuid()) @db.Uuid
+  userId    String            @db.Uuid
+  type      String
+  title     String
+  body      String
+  data      Json?
+  readAt    DateTime?
+  createdAt DateTime          @default(now())
+  user      User              @relation(fields: [userId], references: [id])
+  logs      NotificationLog[]
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationLog {
+  id             String       @id @default(uuid()) @db.Uuid
+  notificationId String       @db.Uuid
+  channel        String
+  status         String
+  providerResult Json?
+  createdAt      DateTime     @default(now())
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@map("notification_logs")
+}
+
+model ExternalApiLog {
+  id                String            @id @default(uuid()) @db.Uuid
+  providerCode      String
+  endpoint          String
+  requestId         String?
+  statusCode        Int?
+  durationMs        Int?
+  integrationStatus IntegrationStatus
+  errorCode         String?
+  createdAt         DateTime          @default(now())
+
+  @@index([providerCode, createdAt])
+  @@map("external_api_logs")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @db.Uuid
+  action     String
+  resource   String
+  resourceId String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id])
+
+  @@index([resource, resourceId])
+  @@map("audit_logs")
+}
+
+model IdempotencyRecord {
+  id           String            @id @default(uuid()) @db.Uuid
+  key          String
+  endpoint     String
+  userId       String            @db.Uuid
+  requestHash  String
+  status       IdempotencyStatus @default(PROCESSING)
+  responseCode Int?
+  responseBody Json?
+  expiresAt    DateTime
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  user         User              @relation(fields: [userId], references: [id])
+
+  @@unique([key, endpoint, userId])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}

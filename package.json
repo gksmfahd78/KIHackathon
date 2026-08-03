@@ -1,0 +1,21 @@
+{
+  "name": "wayo-platform",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n web,api -c cyan,green \"npm:dev:web\" \"npm:dev:api\"",
+    "dev:web": "npm run dev -w @wayo/web -- --host 127.0.0.1",
+    "dev:api": "npm run start:dev -w @wayo/api",
+    "build": "npm run build -w @wayo/web && npm run build -w @wayo/api",
+    "test": "npm run test -w @wayo/api",
+    "prisma:generate": "npm run prisma:generate -w @wayo/api",
+    "prisma:migrate": "npm run prisma:migrate -w @wayo/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
